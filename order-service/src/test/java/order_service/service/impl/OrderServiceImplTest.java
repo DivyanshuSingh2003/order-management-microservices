@@ -6,6 +6,7 @@ import order_service.dto.OrderRequest;
 import order_service.dto.OrderResponse;
 import order_service.entity.Order;
 import order_service.entity.OrderStatus;
+import order_service.event.OrderEventPublisher;
 import order_service.exception.ConflictException;
 import order_service.repository.OrderRepository;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,9 @@ class OrderServiceImplTest {
     @Mock
     private InventoryClient inventoryClient;
 
+    @Mock
+    private OrderEventPublisher eventPublisher;
+
     @InjectMocks
     private OrderServiceImpl service;
 
@@ -63,6 +67,7 @@ class OrderServiceImplTest {
 
         assertThat(result.status()).isEqualTo(OrderStatus.CONFIRMED);
         assertThat(result.totalPrice()).isEqualByComparingTo("99.98");
+        verify(eventPublisher).orderCreated(any(Order.class));
     }
 
     @Test
@@ -72,6 +77,7 @@ class OrderServiceImplTest {
         assertThatThrownBy(() -> service.create(new OrderRequest(1L, 50)))
                 .isInstanceOf(ConflictException.class);
         verify(orderRepository, never()).save(any(Order.class));
+        verify(eventPublisher, never()).orderCreated(any(Order.class));
     }
 
     @Test
@@ -83,6 +89,7 @@ class OrderServiceImplTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("db down");
         verify(inventoryClient).adjustStock(1L, 2);
+        verify(eventPublisher, never()).orderCreated(any(Order.class));
     }
 
     @Test
@@ -94,6 +101,7 @@ class OrderServiceImplTest {
 
         assertThat(result.status()).isEqualTo(OrderStatus.CANCELLED);
         verify(inventoryClient).adjustStock(1L, 2);
+        verify(eventPublisher).orderCancelled(any(Order.class));
     }
 
     @Test

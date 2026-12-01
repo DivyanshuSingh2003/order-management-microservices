@@ -6,6 +6,7 @@ import order_service.dto.OrderRequest;
 import order_service.dto.OrderResponse;
 import order_service.entity.Order;
 import order_service.entity.OrderStatus;
+import order_service.event.OrderEventPublisher;
 import order_service.exception.ConflictException;
 import order_service.exception.ResourceNotFoundException;
 import order_service.repository.OrderRepository;
@@ -24,10 +25,14 @@ public class OrderServiceImpl implements OrderService {
 
     private final OrderRepository orderRepository;
     private final InventoryClient inventoryClient;
+    private final OrderEventPublisher eventPublisher;
 
-    public OrderServiceImpl(OrderRepository orderRepository, InventoryClient inventoryClient) {
+    public OrderServiceImpl(OrderRepository orderRepository,
+                            InventoryClient inventoryClient,
+                            OrderEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.inventoryClient = inventoryClient;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -45,8 +50,9 @@ public class OrderServiceImpl implements OrderService {
         order.setStatus(OrderStatus.CONFIRMED);
 
         // 2. Save the order. If that fails, give the stock back (compensation).
+        Order saved;
         try {
-            return toResponse(orderRepository.save(order));
+            saved = orderRepository.save(order);
         } catch (RuntimeException e) {
             try {
                 inventoryClient.adjustStock(request.productId(), request.quantity());
@@ -56,6 +62,10 @@ public class OrderServiceImpl implements OrderService {
             }
             throw e;
         }
+
+        // 3. Tell the rest of the system (does not affect the order if it fails).
+        eventPublisher.orderCreated(saved);
+        return toResponse(saved);
     }
 
     @Override
@@ -76,7 +86,9 @@ public class OrderServiceImpl implements OrderService {
         }
         inventoryClient.adjustStock(order.getProductId(), order.getQuantity());
         order.setStatus(OrderStatus.CANCELLED);
-        return toResponse(orderRepository.save(order));
+        Order saved = orderRepository.save(order);
+        eventPublisher.orderCancelled(saved);
+        return toResponse(saved);
     }
 
     private Order findOrThrow(Long id) {
